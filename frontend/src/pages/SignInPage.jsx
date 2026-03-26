@@ -40,7 +40,7 @@ export default function SignInPage() {
               Welcome Back
             </h1>
             <p className="text-gray-600">
-              Sign in to access your safe routes and emergency contacts
+              Sign in to activate your personal safety system and emergency alerts.
             </p>
           </div>
 

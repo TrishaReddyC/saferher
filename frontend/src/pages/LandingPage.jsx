@@ -15,15 +15,14 @@ export default function LandingPage() {
             {/* Left side - Text content */}
             <div className="text-center md:text-left">
               <h1 className="text-5xl md:text-6xl font-bold text-gray-900 mb-6">
-                Your Smart, Safer Route
+                Real-Time Safety. 
                 <br />
                 <span className="bg-linear-to-r from-purple-600 to-pink-600 bg-clip-text text-transparent">
-                  Companion
+                  One Tap Away.
                 </span>
               </h1>
               <p className="text-lg text-gray-600 mb-8 max-w-xl">
-                Navigate your world with confidence. SaferHer finds the safest
-                routes, so you can focus on your journey.
+                Real-time protection with instant alerts and live location tracking when you need it most.
               </p>
               <div className="flex flex-wrap gap-4 justify-center md:justify-start">
                 <Link to="/blank">

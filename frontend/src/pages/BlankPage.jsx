@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useUser } from "@clerk/clerk-react";
 import {
-  Mic,
   MapPin,
   Shield,
   Bell,
@@ -17,6 +16,7 @@ import {
   getCurrentUser,
   updateUserProfile,
 } from "@/services/mockApi.js";
+import VoiceActivation from "@/components/VoiceActivation.jsx";
 
 export default function BlankPage() {
   const { user } = useUser();
@@ -33,6 +33,7 @@ export default function BlankPage() {
   const [isSending, setIsSending] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const whatsappFallbackRef = useRef(null);
 
   const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
 
@@ -105,9 +106,19 @@ export default function BlankPage() {
       if (watchId && navigator.geolocation) {
         navigator.geolocation.clearWatch(watchId);
       }
+      if (whatsappFallbackRef.current) {
+        clearTimeout(whatsappFallbackRef.current);
+      }
     },
     [watchId],
   );
+
+  const clearWhatsappFallback = () => {
+    if (whatsappFallbackRef.current) {
+      clearTimeout(whatsappFallbackRef.current);
+      whatsappFallbackRef.current = null;
+    }
+  };
 
   const fetchLocation = () =>
     new Promise((resolve, reject) => {
@@ -135,36 +146,22 @@ export default function BlankPage() {
     setError("");
 
     const emailContacts = (contacts || []).filter((c) => c.email);
-    const smsContacts = (contacts || []).filter((c) => c.phone);
+    const primaryContact = (contacts || []).find((c) => c.phone);
 
-    if (emailContacts.length === 0 && smsContacts.length === 0) {
-      setError(
-        "Add at least one guardian with an email or phone number first.",
-      );
+    if (!primaryContact) {
+      setError("Add at least one guardian with a valid phone number first.");
       return;
     }
 
     setIsSending(true);
+    let visibilityHandler = null;
+
     try {
       const loc = await fetchLocation();
-      const mapUrl = `https://maps.google.com/?q=${loc.lat},${loc.lng}`;
-      const message = `SOS! I need help. My live location: ${mapUrl}`;
+      const mapUrl = `https://www.google.com/maps?q=${loc.lat},${loc.lng}`;
+      const whatsappMessage = `🚨 EMERGENCY ALERT 🚨\nI need help immediately.\nMy location: ${mapUrl}`;
       let emailResultMessage = "";
 
-      // Best-effort Web Share for modern browsers
-      if (navigator.share) {
-        try {
-          await navigator.share({
-            title: "SOS Alert",
-            text: message,
-            url: mapUrl,
-          });
-        } catch (shareErr) {
-          console.warn("Share dismissed", shareErr);
-        }
-      }
-
-      // Email guardians via backend for auto-send
       if (emailContacts.length) {
         try {
           const subject = `SOS Alert: ${phrase || "Emergency"}`;
@@ -197,23 +194,61 @@ export default function BlankPage() {
         }
       }
 
-      // SMS fallback per guardian who has a phone
-      smsContacts.forEach((c) => {
-        const smsUrl = `sms:${c.phone}?&body=${encodeURIComponent(message)}`;
-        window.open(smsUrl, "_blank");
-      });
+      const primaryNumber = String(primaryContact.phone).replace(/[^0-9]/g, "");
+      if (!primaryNumber) {
+        throw new Error("Primary guardian phone number is invalid.");
+      }
 
-      const summary = [
+      const encodedMessage = encodeURIComponent(whatsappMessage);
+      const deepLink = `whatsapp://send?phone=${primaryNumber}&text=${encodedMessage}`;
+      const webLink = `https://wa.me/${primaryNumber}?text=${encodedMessage}`;
+
+      setStatus([
         emailResultMessage,
-        smsContacts.length ? "SMS composer opened for guardians." : "",
+        "Opening WhatsApp chat with your guardian...",
       ]
         .filter(Boolean)
-        .join(" ");
+        .join(" "));
 
-      setStatus(summary || "Alert initiated.");
-    } catch (e) {
-      setError(e?.message || "Could not get location");
+      clearWhatsappFallback();
+      visibilityHandler = () => {
+        if (document.hidden) {
+          clearWhatsappFallback();
+          document.removeEventListener("visibilitychange", visibilityHandler);
+        }
+      };
+      document.addEventListener("visibilitychange", visibilityHandler);
+
+      whatsappFallbackRef.current = setTimeout(() => {
+        document.removeEventListener("visibilitychange", visibilityHandler);
+        whatsappFallbackRef.current = null;
+        window.location.href = webLink;
+      }, 1700);
+
+      window.location.href = deepLink;
+    } catch (err) {
+      clearWhatsappFallback();
+      if (visibilityHandler) {
+        document.removeEventListener("visibilitychange", visibilityHandler);
+      }
+      if (typeof err?.code === "number") {
+        if (err.code === 1) {
+          setError("Location permission denied. Please enable access and retry.");
+        } else if (err.code === 2) {
+          setError("Location unavailable. Move to an open area and try again.");
+        } else if (err.code === 3) {
+          setError("Location request timed out. Please try again.");
+        } else {
+          setError(err?.message || "Could not get location");
+        }
+      } else {
+        setError(err?.message || "Could not get location");
+      }
     } finally {
+      if (visibilityHandler) {
+        document.removeEventListener("visibilitychange", visibilityHandler);
+      }
+      clearWhatsappFallback();
       setIsSending(false);
     }
   };
@@ -265,17 +300,7 @@ export default function BlankPage() {
         <div className="grid md:grid-cols-3 gap-6">
           {/* Voice Activation */}
           <div className="bg-white rounded-2xl shadow p-5 space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-pink-100 flex items-center justify-center">
-                <Mic className="w-5 h-5 text-pink-600" />
-              </div>
-              <div>
-                <p className="text-sm font-semibold">Voice Activation</p>
-                <p className="text-xs text-gray-500">
-                  Instant SOS via trigger phrase
-                </p>
-              </div>
-            </div>
+            <VoiceActivation keyword={phrase} onSOS={handleSOS} />
             <div className="rounded-xl border border-pink-200 bg-[#fff0f5] text-center py-6">
               <p className="text-xs text-gray-500">Your Phrase</p>
               {editingPhrase ? (

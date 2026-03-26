@@ -1,104 +1,247 @@
-/* eslint-disable no-unused-vars */
-import { useState } from "react";
-import { Phone, AlertTriangle, X } from "lucide-react";
-/* eslint-enable no-unused-vars */
+import { useEffect, useRef, useState } from "react";
+import { Phone, AlertTriangle, X, Loader2, CheckCircle, Share2 } from "lucide-react";
+import { loadEmergencyContacts } from "@/lib/emergencyContactsStorage.js";
+import { buildAlertMessage } from "@/lib/whatsappAlerts.js";
 
-export default function SOSButton({ contacts = [] }) {
+const requestLocationLink = () =>
+  new Promise((resolve, reject) => {
+    if (!navigator?.geolocation) {
+      reject(new Error("GEO_UNSUPPORTED"));
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        const { latitude, longitude } = coords;
+        resolve(`https://www.google.com/maps?q=${latitude},${longitude}`);
+      },
+      (error) => {
+        if (error.code === error.PERMISSION_DENIED) {
+          reject(new Error("GEO_PERMISSION_DENIED"));
+        } else if (error.code === error.POSITION_UNAVAILABLE) {
+          reject(new Error("GEO_UNAVAILABLE"));
+        } else {
+          reject(new Error("GEO_TIMEOUT"));
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
+    );
+  });
+
+const alertStyles = {
+  success: "bg-green-600",
+  error: "bg-red-600",
+  info: "bg-yellow-600",
+};
+
+export default function SOSButton() {
   const [showAlert, setShowAlert] = useState(false);
-  const [showConfirm, setShowConfirm] = useState(false);
+  const [alert, setAlert] = useState({ type: "success", message: "" });
+  const [isSending, setIsSending] = useState(false);
+  const [statusMessage, setStatusMessage] = useState("");
+  const hideTimerRef = useRef(null);
+  const statusTimerRef = useRef(null);
+  const fallbackTimerRef = useRef(null);
 
-  const handleSOS = () => {
-    setShowConfirm(true);
-  };
+  useEffect(() => {
+    return () => {
+      if (hideTimerRef.current) {
+        clearTimeout(hideTimerRef.current);
+      }
+      if (statusTimerRef.current) {
+        clearTimeout(statusTimerRef.current);
+      }
+      if (fallbackTimerRef.current) {
+        clearTimeout(fallbackTimerRef.current);
+      }
+    };
+  }, []);
 
-  const confirmSOS = () => {
-    setShowConfirm(false);
+  const showBanner = (type, message) => {
+    if (hideTimerRef.current) {
+      clearTimeout(hideTimerRef.current);
+    }
+    setAlert({ type, message });
     setShowAlert(true);
-
-    // Show alert for 3 seconds
-    setTimeout(() => {
-      setShowAlert(false);
-    }, 3000);
-
-    // Initiate call to emergency number
-    window.location.href = "tel:112";
+    hideTimerRef.current = setTimeout(() => setShowAlert(false), 4000);
   };
+
+  const updateStatus = (message, timeout = 4000) => {
+    setStatusMessage(message);
+    if (statusTimerRef.current) {
+      clearTimeout(statusTimerRef.current);
+    }
+    if (message) {
+      statusTimerRef.current = setTimeout(() => setStatusMessage(""), timeout);
+    }
+  };
+
+  const clearFallbackTimer = () => {
+    if (fallbackTimerRef.current) {
+      clearTimeout(fallbackTimerRef.current);
+      fallbackTimerRef.current = null;
+    }
+  };
+
+  const sanitizePhoneNumber = (phone) =>
+    phone ? phone.replace(/[^0-9]/g, "") : "";
+
+  const handleSOS = async () => {
+    if (isSending) {
+      console.log("[SOS] Ignoring click while already processing");
+      return;
+    }
+
+    const savedContacts = loadEmergencyContacts();
+
+    if (!savedContacts.length) {
+      showBanner(
+        "error",
+        "Add at least one emergency contact before sending SOS.",
+      );
+      return;
+    }
+
+    const primaryContact = savedContacts.find((contact) => contact?.phone);
+    if (!primaryContact) {
+      showBanner(
+        "error",
+        "Primary emergency contact is missing a valid phone number.",
+      );
+      return;
+    }
+
+    const phoneNumber = sanitizePhoneNumber(primaryContact.phone);
+    if (!phoneNumber) {
+      showBanner("error", "Unable to format the emergency contact phone number.");
+      return;
+    }
+
+    setIsSending(true);
+    updateStatus("Fetching live location...");
+    console.log("[SOS] Fetching geolocation for primary contact", {
+      contactName: primaryContact.name,
+      phone: primaryContact.phone,
+    });
+
+    let visibilityHandler = null;
+
+    try {
+      const locationLink = await requestLocationLink();
+      console.log("[SOS] Location resolved", locationLink);
+
+      const message = buildAlertMessage(locationLink);
+      const encodedMessage = encodeURIComponent(message);
+      const deepLink = `whatsapp://send?phone=${phoneNumber}&text=${encodedMessage}`;
+      const webLink = `https://wa.me/${phoneNumber}?text=${encodedMessage}`;
+
+      updateStatus("Opening WhatsApp...", 6000);
+      console.log("[SOS] Attempting WhatsApp redirect", { deepLink, webLink });
+
+      clearFallbackTimer();
+      visibilityHandler = () => {
+        if (document.hidden) {
+          console.log("[SOS] Page hidden, assuming WhatsApp app opened");
+          clearFallbackTimer();
+          document.removeEventListener("visibilitychange", visibilityHandler);
+        }
+      };
+      document.addEventListener("visibilitychange", visibilityHandler, {
+        once: false,
+      });
+
+      fallbackTimerRef.current = setTimeout(() => {
+        document.removeEventListener("visibilitychange", visibilityHandler);
+        console.log("[SOS] Deep link may have failed; falling back to wa.me");
+        window.location.href = webLink;
+      }, 1700);
+
+      window.location.href = deepLink;
+      showBanner("success", "Redirecting to WhatsApp...");
+    } catch (error) {
+      clearFallbackTimer();
+      if (visibilityHandler) {
+        document.removeEventListener("visibilitychange", visibilityHandler);
+      }
+      console.error("[SOS] Failed to trigger SOS", error);
+      let message = error?.message || "Failed to send SOS. Please try again.";
+      if (error?.message === "GEO_PERMISSION_DENIED") {
+        message = "Location permission denied. Please enable access and retry.";
+      } else if (error?.message === "GEO_UNSUPPORTED") {
+        message = "Geolocation is not supported in this browser.";
+      } else if (error?.message === "GEO_UNAVAILABLE") {
+        message = "Location temporarily unavailable. Move to an open area and retry.";
+      } else if (error?.message === "GEO_TIMEOUT") {
+        message = "Location request timed out. Please try again.";
+      }
+      updateStatus("");
+      showBanner("error", message);
+    } finally {
+      if (visibilityHandler) {
+        document.removeEventListener("visibilitychange", visibilityHandler);
+      }
+      clearFallbackTimer();
+      setIsSending(false);
+    }
+  };
+
+  const alertColorClass = alertStyles[alert.type] || alertStyles.info;
 
   return (
     <>
-      {/* SOS Button */}
       <button
         onClick={handleSOS}
-        className="fixed bottom-6 right-6 z-50 w-16 h-16 bg-linear-to-br from-red-500 to-red-600 hover:from-red-600 hover:to-red-700 text-white rounded-full shadow-lg hover:shadow-xl transition-all duration-300 flex items-center justify-center group animate-pulse hover:animate-none"
+        disabled={isSending}
+        className={`fixed bottom-6 right-6 z-50 flex h-16 w-16 items-center justify-center rounded-full bg-linear-to-br from-red-500 to-red-600 text-white shadow-lg transition-all duration-300 hover:from-red-600 hover:to-red-700 hover:shadow-xl ${
+          isSending ? "cursor-not-allowed opacity-70" : "animate-pulse"
+        }`}
       >
-        <div className="absolute inset-0 rounded-full bg-red-400 animate-ping opacity-30"></div>
-        <Phone className="w-7 h-7 relative z-10 group-hover:scale-110 transition-transform" />
-        <span className="absolute -top-1 -right-1 bg-white text-red-600 text-xs font-bold px-1.5 py-0.5 rounded-full shadow">
-          SOS
-        </span>
+        {!isSending && (
+          <div className="absolute inset-0 rounded-full bg-red-400 opacity-30" />
+        )}
+        {isSending ? (
+          <Loader2 className="h-6 w-6 animate-spin" />
+        ) : (
+          <Phone className="relative z-10 h-7 w-7" />
+        )}
+        {!isSending && (
+          <span className="absolute -top-1 -right-1 rounded-full bg-white px-1.5 py-0.5 text-xs font-bold text-red-600 shadow">
+            SOS
+          </span>
+        )}
       </button>
 
-      {/* Confirmation Modal */}
-      {showConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl p-6 m-4 max-w-sm w-full shadow-2xl animate-in fade-in zoom-in duration-200">
-            <div className="text-center">
-              <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                <AlertTriangle className="w-8 h-8 text-red-600" />
-              </div>
-              <h3 className="text-xl font-bold text-gray-900 mb-2">
-                Emergency SOS
-              </h3>
-              <p className="text-gray-600 mb-6">
-                This will call emergency services (112) and alert your emergency
-                contacts.
-              </p>
+      <button
+        type="button"
+        onClick={handleSOS}
+        disabled={isSending}
+        className="fixed bottom-6 right-24 z-40 flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-semibold text-[#c2185b] shadow-md transition hover:bg-rose-50 focus:outline-none focus:ring"
+      >
+        <Share2 className="h-4 w-4" />
+        Share via WhatsApp
+      </button>
 
-              {contacts.length > 0 && (
-                <div className="bg-gray-50 rounded-lg p-3 mb-4 text-left">
-                  <p className="text-xs text-gray-500 mb-2">
-                    Will notify {contacts.length} contact(s):
-                  </p>
-                  <div className="space-y-1">
-                    {contacts.slice(0, 3).map((contact, index) => (
-                      <p key={index} className="text-sm text-gray-700">
-                        • {contact.name}
-                      </p>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="flex gap-3">
-                <button
-                  onClick={() => setShowConfirm(false)}
-                  className="flex-1 px-4 py-3 border border-gray-300 rounded-xl text-gray-700 font-medium hover:bg-gray-50 transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={confirmSOS}
-                  className="flex-1 px-4 py-3 bg-linear-to-r from-red-500 to-red-600 text-white rounded-xl font-medium hover:from-red-600 hover:to-red-700 transition-all shadow-lg"
-                >
-                  <Phone className="w-4 h-4 inline mr-2" />
-                  Call 112
-                </button>
-              </div>
-            </div>
-          </div>
+      {statusMessage && (
+        <div className="fixed bottom-28 right-6 z-40 rounded-xl bg-white/90 px-4 py-3 text-sm font-semibold text-gray-700 shadow-lg backdrop-blur">
+          {statusMessage}
         </div>
       )}
 
-      {/* Alert Banner */}
       {showAlert && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-red-600 text-white px-6 py-3 rounded-xl shadow-lg flex items-center gap-3 animate-in slide-in-from-top duration-300">
-          <AlertTriangle className="w-5 h-5" />
-          <span className="font-medium">🚨 Emergency alert sent!</span>
+        <div
+          className={`fixed top-20 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-xl px-6 py-3 text-white shadow-lg ${alertColorClass}`}
+        >
+          {alert.type === "success" ? (
+            <CheckCircle className="h-5 w-5" />
+          ) : (
+            <AlertTriangle className="h-5 w-5" />
+          )}
+          <span className="font-medium">{alert.message}</span>
           <button
             onClick={() => setShowAlert(false)}
-            className="ml-2 hover:bg-red-700 rounded-full p-1"
+            className="ml-2 rounded-full p-1 hover:bg-white/20"
           >
-            <X className="w-4 h-4" />
+            <X className="h-4 w-4" />
           </button>
         </div>
       )}

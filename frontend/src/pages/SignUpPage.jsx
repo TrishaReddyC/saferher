@@ -35,7 +35,7 @@ export default function SignUpPage() {
                 Join SaferHer Today
               </h2>
               <p className="text-gray-600 mb-8">
-                Create your free account and start navigating with confidence.
+                Create your free account and activate your AI-powered safety system.
               </p>
 
               {/* Benefits List */}
@@ -46,11 +46,10 @@ export default function SignUpPage() {
                   </div>
                   <div>
                     <h3 className="font-semibold text-gray-900">
-                      Safe Route Planning
+                      AI Distress Detection
                     </h3>
                     <p className="text-sm text-gray-600">
-                      Get AI-powered route recommendations prioritizing your
-                      safety
+                      Automatically detects danger through voice triggers and activates emergency response.
                     </p>
                   </div>
                 </div>
@@ -64,7 +63,7 @@ export default function SignUpPage() {
                       Emergency Contacts
                     </h3>
                     <p className="text-sm text-gray-600">
-                      Store trusted contacts for quick SOS alerts
+                      Quickly alert your trusted contacts with instant SOS messages and live location.
                     </p>
                   </div>
                 </div>
@@ -89,10 +88,10 @@ export default function SignUpPage() {
                   </div>
                   <div>
                     <h3 className="font-semibold text-gray-900">
-                      Route History
+                      Instant SOS Alerts
                     </h3>
                     <p className="text-sm text-gray-600">
-                      Save and quickly access your frequent routes
+                      Trigger emergency alerts with one tap or voice command when you're in danger.
                     </p>
                   </div>
                 </div>

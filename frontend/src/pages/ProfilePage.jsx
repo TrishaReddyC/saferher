@@ -14,6 +14,7 @@ import {
   Trash2,
   Mic,
 } from "lucide-react";
+import EmergencyContacts from "@/components/EmergencyContacts.jsx";
 import {
   getCurrentUser,
   getEmergencyContacts,
@@ -463,6 +464,8 @@ export default function ProfilePage() {
               </div>
             </section>
           </div>
+
+          <EmergencyContacts />
         </div>
       </div>
 
